@@ -957,11 +957,11 @@ function drawFXFront() {
 // ======================= the levels =======================
 // Values are where each level starts; within a level they ease toward the next.
 const LEVELS = [
-  { intro: 'WOLVES AT THE TREELINE', target: 20, hayEvery: 1.15, hayV: [32, 46], predEvery: 4.4, wolfV: [24, 31], coyV: [34, 42], coyP: 0, pairP: 0, packP: 0, packs: [], maxPreds: 2, weave: 0.25, home: 0, patterns: false, mixed: false },
-  { intro: 'COYOTES ON THE PROWL', target: 20, hayEvery: 1.0, hayV: [38, 56], predEvery: 3.5, wolfV: [30, 40], coyV: [40, 52], coyP: 0.68, pairP: 0.38, packP: 0, packs: [], maxPreds: 3, weave: 0.6, home: 4, patterns: false, mixed: false },
-  { intro: 'THE PACK GATHERS', target: 20, hayEvery: 0.9, hayV: [28, 98], predEvery: 3.1, wolfV: [34, 46], coyV: [46, 60], coyP: 0.66, pairP: 0.3, packP: 0.24, packs: ['v', 'line'], maxPreds: 4, weave: 0.8, home: 8, patterns: false, mixed: false },
-  { intro: 'PACKS IN FORMATION', target: 20, hayEvery: 0.8, hayV: [44, 84], predEvery: 2.9, wolfV: [38, 52], coyV: [50, 66], coyP: 0.66, pairP: 0.26, packP: 0.38, packs: ['v', 'line', 'flank', 'chase'], maxPreds: 4, weave: 1, home: 10, patterns: true, mixed: false },
-  { intro: 'EVERYTHING IS HUNTING', target: 20, hayEvery: 0.72, hayV: [50, 92], predEvery: 2.5, wolfV: [44, 58], coyV: [56, 72], coyP: 0.68, pairP: 0.24, packP: 0.5, packs: ['v', 'line', 'flank', 'chase'], maxPreds: 5, weave: 1, home: 13, patterns: true, mixed: true },
+  { intro: 'WOLVES AT THE TREELINE', target: 16, hayEvery: 1.15, hayV: [32, 46], predEvery: 4.4, wolfV: [24, 31], coyV: [34, 42], coyP: 0, pairP: 0, packP: 0, packs: [], maxPreds: 2, weave: 0.25, home: 0, patterns: false, mixed: false },
+  { intro: 'COYOTES ON THE PROWL', target: 16, hayEvery: 1.0, hayV: [38, 56], predEvery: 3.5, wolfV: [30, 40], coyV: [40, 52], coyP: 0.68, pairP: 0.38, packP: 0, packs: [], maxPreds: 3, weave: 0.6, home: 4, patterns: false, mixed: false },
+  { intro: 'THE PACK GATHERS', target: 16, hayEvery: 0.9, hayV: [28, 98], predEvery: 3.1, wolfV: [34, 46], coyV: [46, 60], coyP: 0.66, pairP: 0.3, packP: 0.24, packs: ['v', 'line'], maxPreds: 4, weave: 0.8, home: 8, patterns: false, mixed: false },
+  { intro: 'PACKS IN FORMATION', target: 16, hayEvery: 0.8, hayV: [44, 84], predEvery: 2.9, wolfV: [38, 52], coyV: [50, 66], coyP: 0.66, pairP: 0.26, packP: 0.38, packs: ['v', 'line', 'flank', 'chase'], maxPreds: 4, weave: 1, home: 10, patterns: true, mixed: false },
+  { intro: 'EVERYTHING IS HUNTING', target: 16, hayEvery: 0.72, hayV: [50, 92], predEvery: 2.5, wolfV: [44, 58], coyV: [56, 72], coyP: 0.68, pairP: 0.24, packP: 0.5, packs: ['v', 'line', 'flank', 'chase'], maxPreds: 5, weave: 1, home: 13, patterns: true, mixed: true },
 ];
 function levelInfo(n) {
   const i = Math.min(n, 5) - 1, round = Math.floor((n - 1) / 5);
@@ -1287,9 +1287,9 @@ function startLevel(n) {
   S.level = n; S.L = levelInfo(n); S.Lnext = levelInfo(n + 1);
   S.levelHay = 0; S.levelT = 0;
   // two or three golden flakes per level, spread across it (worth double)
-  const ng = Math.random() < 0.5 ? 2 : 3, seg = 15 / ng;
+  const ng = Math.random() < 0.5 ? 2 : 3, seg = 12 / ng;
   S.goldAt = Array.from({ length: ng }, (_, i) => 3 + seg * i + rnd(0.5, seg - 0.5));
-  S.bonesOwed = 1; S.boneDelay = n >= 3 ? rnd(6, 13) : rnd(8, 18);   // one guardian bone every level
+  S.bonesOwed = 1; S.boneDelay = rnd(5, 11);   // one guardian bone every level
   S.nextHay = 0.3; S.nextPred = n === 1 ? 3.2 : 2.2;
   S.theme = S.L.theme; initFX(S.theme); AU.setTheme(S.theme);
 }
