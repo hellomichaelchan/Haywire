@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Haywire</title>
-<meta name="claude:search" content="Haywire is a playable pixel-art arcade game in the spirit of Galaga: you steer a black-faced sheep left and right across a green pasture to eat falling flakes of hay while dodging wolves and coyotes that run down from the treeline. Five levels move from a sunny pasture through night, a thunderstorm and misty wilderness to sunset, with predator packs in formation. One falling bone per level summons a Great Pyrenees guardian dog that chases predators away for twenty seconds. It has a title screen, stages, a high score, synthesised sound effects and a game-over results screen. Retro 8-bit arcade, endless catcher game.">
+<meta name="claude:search" content="Haywire is a playable pixel-art arcade game in the spirit of Galaga: you steer a black-faced sheep left and right across a green pasture to eat falling flakes of hay while dodging wolves and coyotes that run down from the treeline. Five levels move from a sunny pasture through night, a thunderstorm and misty wilderness to sunset, with predator packs in formation. One falling bone per level summons a Great Pyrenees guardian dog that chases predators away for ten seconds. It has a title screen, stages, a high score, synthesised sound effects and a game-over results screen. Retro 8-bit arcade, endless catcher game.">
 <style>
 html,body{margin:0;height:100%;background:#0c100d;overflow:hidden;overscroll-behavior:none;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
 body{display:grid;place-items:center}
@@ -1517,7 +1517,7 @@ function predHit() {
 }
 
 // ================= GUARDIAN MODE =================
-const GUARD_TIME = 20, DOG_FEET = FEET - 5, DEFEND_Y = FEET - 108;
+const GUARD_TIME = 10, DOG_FEET = FEET - 5, DEFEND_Y = FEET - 108;
 const guarded = () => S.guard && S.guard.phase !== 'exit';
 function spawnBone() {
   const x = rnd(30, W - 30);
@@ -2057,10 +2057,10 @@ function drawHUD() {
     const n = Math.min(S.level, 7);
     for (let i = 0; i < n; i++) drawIcon(ICONS.ribbon, W - 11 - i * 9, BAR_Y + 2, { b: P.ribbon, y: P.gold1, d: P.ribbon2 });
     if (S.guard && S.guard.phase !== 'exit') {
-      const G = S.guard, left = Math.max(0, G.t), lit = Math.ceil(left / 2), warn = left < 3;
+      const G = S.guard, left = Math.max(0, G.t), lit = Math.ceil(left), warn = left < 3;
       drawIcon(ICONS.paw, 58, BAR_Y + 4, { '#': warn && !blink(0.15) ? P.faint : P.paper });
       for (let i = 0; i < 10; i++) {
-        const on = i < lit && !(i === lit - 1 && left % 2 < 0.7 && !blink(0.08)) && !(warn && !blink(0.15));
+        const on = i < lit && !(i === lit - 1 && left % 1 < 0.35 && !blink(0.08)) && !(warn && !blink(0.15));
         ctx.fillStyle = on ? P.paper : P.faint;
         ctx.fillRect(68 + i * 5, BAR_Y + 5, 3, 3);
       }
