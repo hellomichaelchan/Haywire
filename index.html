@@ -12,12 +12,12 @@ canvas{display:block;image-rendering:pixelated;image-rendering:crisp-edges;outli
 </style>
 </head>
 <body>
-<canvas id="screen" width="224" height="288" tabindex="0" aria-label="Haywire — use the arrow keys or A and D to move the sheep, space to start, M for sound, P or Escape to pause or quit to the title"></canvas>
+<canvas id="screen" width="244" height="288" tabindex="0" aria-label="Haywire — use the arrow keys or A and D to move the sheep, space to start, M for sound, P or Escape to pause or quit to the title"></canvas>
 <script>
 {
 // ===== HAYWIRE — visual system =====
-// Internal resolution 224 x 288 (the original Galaga raster).
-const W = 224, H = 288;
+// Internal resolution 244 x 288 (Galaga's raster, widened by 10px each side).
+const W = 244, H = 288, CX = W / 2;
 
 // ---- Palette (every colour in the game lives here) ----
 const P = {
@@ -204,44 +204,92 @@ function sheepFrame({ head = 'idle', walk = 0, bob = 0, hdy = 0 }) {
 }
 
 // ======================= HAY =======================
-// A flake of hay: straw strands rasterised at an angle (so it can turn on the
-// pixel grid), fanned at the ends and cinched with red baling twine.
-const HAY_STRANDS = [
-  // perpendicular offset, half-length, colour, along-shift
-  [-3, 4, 'hay2', 1], [-2, 6, 'hay1', 0], [-1, 5, 'hay0', -1], [0, 6, 'hay1', 1],
-  [1, 6, 'hay0', 0], [2, 5, 'hay1', -1], [3, 5, 'hay1', 1], [4, 3, 'hay3', 0],
-];
-function hayGrid(angle, variant = 0) {
-  const S = 23, g = grid(S, S), c = (S - 1) / 2;
-  HAY_STRANDS.forEach(([p, hl, col, sh], i) => {
-    const len = hl + ((i * 7 + variant) % 3) - 1;
-    for (let t = -len; t <= len; t += 0.5) {
-      const spread = 1 + Math.abs(t) * 0.09;               // fan out toward the ends
-      const a = angle;
-      const pp = p * spread * 0.62;
-      const x = Math.round(c + Math.cos(a) * (t + sh * 0.5) - Math.sin(a) * pp);
-      const y = Math.round(c + Math.sin(a) * (t + sh * 0.5) + Math.cos(a) * pp);
-      g[y][x] = P[col];
+// A flake of hay: a compressed slab peeled off a square bale. The texture is
+// painted flat (layered straw, ragged ends, a few loose stalks), then sampled
+// at an angle so the flake can tip as it falls while staying on the pixel grid.
+function hayTexture(variant, gold) {
+  // a small bale: three-by-two compressed blocks split by darker seams,
+  // dithered light-to-shade like the pasture, with straw bristling on every side
+  const pal = gold ? [P.gold3, P.gold2, P.gold1, P.gold0] : [P.hay3, P.hay2, P.hay1, P.hay0];
+  const CW = 5, CH = 4, TW = CW * 3 + 2, TH = CH * 2 + 1, PAD = 3, R = seeded(77 + variant * 131);
+  const t = grid(TW + PAD * 2, TH + PAD * 2);
+  const cellL = Array.from({ length: 6 }, () => (R() - 0.5) * 0.9);
+  const B4 = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
+  for (let y = 0; y < TH; y++) for (let x = 0; x < TW; x++) {
+    const sx = x === CW || x === CW * 2 + 1, sy = y === CH;
+    const col = x < CW ? 0 : x < CW * 2 + 1 ? 1 : 2, row = y < CH ? 0 : 1;
+    let c;
+    if ((sx || sy) && R() > 0.12) c = pal[0];                      // seam (a stray straw crosses now and then)
+    else {
+      const ly = row === 0 ? y : y - CH - 1;                       // each block lit from its own top edge
+      const L = 3.05 - ly * 0.42 + cellL[row * 3 + col] + (R() - 0.5) * 0.5;
+      c = pal[Math.max(1, Math.min(3, Math.floor(L + B4[y & 3][x & 3] / 16 - 0.5)))];
     }
-  });
-  // two stray stalks
-  [[0.55, 2, 7], [-0.5, -1, -7]].forEach(([da, p, L]) => {
-    const a = angle + da;
-    for (let t = 2; t <= Math.abs(L); t += 0.5) {
-      const s = Math.sign(L);
-      const x = Math.round(c + Math.cos(a) * t * s - Math.sin(angle) * p * 0.6);
-      const y = Math.round(c + Math.sin(a) * t * s + Math.cos(angle) * p * 0.6);
-      if (g[y] && x >= 0 && x < S && !g[y][x]) g[y][x] = P.hay2;
+    t[y + PAD][x + PAD] = c;
+  }
+  // bristling straw: short spikes off every edge, some bent at the tip
+  const spike = (x, y, dx, dy, len, c) => {
+    for (let k = 1; k <= len; k++) {
+      const bend = k === len && len > 1 && R() < 0.5 ? (R() < 0.5 ? -1 : 1) : 0;
+      const px = x + dx * k + (dy ? bend : 0), py = y + dy * k + (dx ? bend : 0);
+      if (t[py] && px >= 0 && px < t[0].length) t[py][px] = c;
     }
-  });
-  // baling twine
-  for (let p = -3; p <= 3.5; p += 0.5) {
-    const x = Math.round(c - Math.sin(angle) * p * 0.62), y = Math.round(c + Math.cos(angle) * p * 0.62);
-    g[y][x] = P.red;
+  };
+  for (let x = 0; x < TW; x++) {
+    if (R() < 0.55) spike(x + PAD, PAD, 0, -1, R() < 0.35 ? 2 : 1, R() < 0.5 ? pal[3] : pal[2]);
+    if (R() < 0.5) spike(x + PAD, PAD + TH - 1, 0, 1, R() < 0.3 ? 2 : 1, pal[1]);
+  }
+  for (let y = 0; y < TH; y++) {
+    if (R() < 0.6) spike(PAD, y + PAD, -1, 0, 1 + Math.floor(R() * 3), pal[2]);
+    if (R() < 0.6) spike(PAD + TW - 1, y + PAD, 1, 0, 1 + Math.floor(R() * 3), pal[2]);
+  }
+  return t;
+}
+function hayGrid(angle, variant = 0, gold = false) {
+  const tex = hayTexture(variant, gold), th = tex.length, tw = tex[0].length;
+  const S = 32, g = grid(S, S), c = (S - 1) / 2, tcx = (tw - 1) / 2, tcy = (th - 1) / 2;
+  const ca = Math.cos(angle), sa = Math.sin(angle);
+  for (let oy = 0; oy < S; oy++) for (let ox = 0; ox < S; ox++) {
+    const dx = ox - c, dy = oy - c;
+    const tx = Math.round(ca * dx + sa * dy + tcx), ty = Math.round(-sa * dx + ca * dy + tcy);
+    if (ty >= 0 && ty < th && tx >= 0 && tx < tw && tex[ty][tx]) g[oy][ox] = tex[ty][tx];
   }
   let x0 = S, y0 = S, x1 = 0, y1 = 0;
   g.forEach((r, y) => r.forEach((v, x) => { if (v) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); } }));
   return outline(g.slice(y0, y1 + 1).map(r => r.slice(x0, x1 + 1)));
+}
+
+// ======================= A HANDFUL OF GRAIN (double points) =======================
+// Loose golden kernels: a heaped pile in the middle, strays scattered round it.
+// Each kernel is a tiny lit oval; overlapping ones are parted by a darker rim.
+const KERNELS = {
+  h: ['oYYo', 'oyyd', '.dd.'],           // lying flat
+  v: ['oY.', 'Yyd', 'yyd', '.d.'],       // on end
+  a: ['.oY', 'oYd', 'yd.', 'd..'],       // leaning right
+  b: ['Yo.', 'dYo', '.dy', '..d'],       // leaning left
+};
+function grainLayout() {
+  const R = seeded(4242), out = [], cx = 10, cy = 7, types = 'hvab';
+  for (let i = 0; i < 15; i++) { // the heap: a low oval mound, back to front
+    const an = R() * Math.PI * 2, r = Math.sqrt(R()) * 2.8;
+    out.push({ x: Math.round(cx + Math.cos(an) * r * 1.6) - 1, y: Math.round(cy + Math.sin(an) * r * 0.75) - 1, k: types[Math.floor(R() * 4)] });
+  }
+  out.sort((p, q) => p.y - q.y);
+  for (let i = 0; i < 9; i++) { // strays, spilled evenly round the heap
+    const an = (i / 9) * Math.PI * 2 + (R() - 0.5) * 0.4, r = 8 + R() * 1.6;
+    out.push({ x: Math.round(cx + Math.cos(an) * r * 1.2) - 1, y: Math.round(cy + Math.sin(an) * r * 0.72) - 1, k: types[Math.floor(R() * 4)] });
+  }
+  return out;
+}
+const GRAIN = grainLayout();
+function grainGrid(frame = 0) {
+  const g = grid(25, 17);
+  GRAIN.forEach((k, i) => {
+    const glint = (i + frame) % 4 === 0;          // shimmer: a different set of kernels catches the light each frame
+    const map = { Y: glint ? P.paper : P.gold0, y: P.gold1, o: P.gold2, d: P.gold3 };
+    stamp(g, KERNELS[k.k], map, k.x + 1, k.y + 1);
+  });
+  return outline(g);
 }
 
 // ======================= WOLF =======================
@@ -465,22 +513,84 @@ const GLYPHS = {
 const FONT = {};
 for (const k in GLYPHS) FONT[k] = { w: GLYPHS[k][0].length, rows: GLYPHS[k] };
 
-function textWidth(s, sx = 1, track = 1) {
+// ---- "Pasture Gothic Small": the interface face, one pixel narrower and shorter (5x6) ----
+const GLYPHS_SM = {
+  A: ['.###.', '##.##', '##.##', '#####', '##.##', '##.##'],
+  B: ['####.', '##.##', '####.', '##.##', '##.##', '####.'],
+  C: ['.####', '##...', '##...', '##...', '##...', '.####'],
+  D: ['####.', '##.##', '##.##', '##.##', '##.##', '####.'],
+  E: ['#####', '##...', '####.', '##...', '##...', '#####'],
+  F: ['#####', '##...', '####.', '##...', '##...', '##...'],
+  G: ['.####', '##...', '##.##', '##.##', '##.##', '.####'],
+  H: ['##.##', '##.##', '#####', '##.##', '##.##', '##.##'],
+  I: ['####', '.##.', '.##.', '.##.', '.##.', '####'],
+  J: ['..###', '...##', '...##', '...##', '##.##', '.###.'],
+  K: ['##.##', '##.##', '####.', '###..', '####.', '##.##'],
+  L: ['##...', '##...', '##...', '##...', '##...', '#####'],
+  M: ['##...##', '###.###', '##.#.##', '##...##', '##...##', '##...##'],
+  N: ['##..##', '###.##', '######', '##.###', '##..##', '##..##'],
+  O: ['.###.', '##.##', '##.##', '##.##', '##.##', '.###.'],
+  P: ['####.', '##.##', '##.##', '####.', '##...', '##...'],
+  Q: ['.###.', '##.##', '##.##', '##.##', '##.#.', '.##.#'],
+  R: ['####.', '##.##', '##.##', '####.', '##.##', '##.##'],
+  S: ['.####', '##...', '.###.', '...##', '...##', '####.'],
+  T: ['######', '..##..', '..##..', '..##..', '..##..', '..##..'],
+  U: ['##.##', '##.##', '##.##', '##.##', '##.##', '.###.'],
+  V: ['##.##', '##.##', '##.##', '##.##', '.###.', '..#..'],
+  W: ['##...##', '##...##', '##...##', '##.#.##', '###.###', '##...##'],
+  X: ['##.##', '##.##', '.###.', '.###.', '##.##', '##.##'],
+  Y: ['##..##', '##..##', '.####.', '..##..', '..##..', '..##..'],
+  Z: ['#####', '...##', '..##.', '.##..', '##...', '#####'],
+  0: ['.###.', '##.##', '##.##', '##.##', '##.##', '.###.'],
+  1: ['.##..', '###..', '.##..', '.##..', '.##..', '####.'],
+  2: ['.###.', '##.##', '...##', '.###.', '##...', '#####'],
+  3: ['####.', '...##', '.###.', '...##', '...##', '####.'],
+  4: ['##.##', '##.##', '#####', '...##', '...##', '...##'],
+  5: ['#####', '##...', '####.', '...##', '...##', '####.'],
+  6: ['.###.', '##...', '####.', '##.##', '##.##', '.###.'],
+  7: ['#####', '...##', '..##.', '.##..', '.##..', '.##..'],
+  8: ['.###.', '##.##', '.###.', '##.##', '##.##', '.###.'],
+  9: ['.###.', '##.##', '##.##', '.####', '...##', '.###.'],
+  ' ': ['...', '...', '...', '...', '...', '...'],
+  '.': ['..', '..', '..', '..', '##', '##'],
+  ',': ['..', '..', '..', '..', '##', '#.'],
+  '!': ['##', '##', '##', '##', '..', '##'],
+  ':': ['..', '##', '..', '..', '##', '..'],
+  "'": ['##', '.#', '#.', '..', '..', '..'],
+  '-': ['....', '....', '####', '....', '....', '....'],
+  '+': ['......', '..##..', '######', '######', '..##..', '......'],
+  '=': ['.....', '#####', '.....', '#####', '.....', '.....'],
+  '/': ['...##', '...##', '..##.', '.##..', '##...', '##...'],
+  '%': ['##..#', '##.##', '..##.', '.##..', '##.##', '#..##'],
+  '?': ['.###.', '##.##', '..##.', '.##..', '.....', '.##..'],
+  '(': ['.##', '##.', '##.', '##.', '##.', '.##'],
+  ')': ['##.', '.##', '.##', '.##', '.##', '##.'],
+  '<': ['..#...', '.##...', '######', '######', '.##...', '..#...'],
+  '>': ['...#..', '...##.', '######', '######', '...##.', '...#..'],
+  '^': ['..##..', '.####.', '######', '..##..', '..##..', '..##..'],
+  '©': ['.####.', '#....#', '#.##.#', '#.#..#', '#.##.#', '.####.'],
+  '*': ['......', '#.##.#', '.####.', '.####.', '#.##.#', '......'],
+  '·': ['..', '..', '##', '##', '..', '..'],
+};
+const FONT_SM = {};
+for (const k in GLYPHS_SM) FONT_SM[k] = { w: GLYPHS_SM[k][0].length, rows: GLYPHS_SM[k] };
+
+function textWidth(s, sx = 1, track = 1, font = FONT_SM) {
   let w = 0;
-  for (const ch of s) w += ((FONT[ch] || FONT[' ']).w + track) * sx;
+  for (const ch of s) w += ((font[ch] || font[' ']).w + track) * sx;
   return w - track * sx;
 }
 // Draw text straight onto a 2D context as pixel rects.
-// opts: sx, sy (scale), track (letter gap), bands (array of colours, banded top->bottom)
+// opts: sx, sy (scale), track (letter gap), bands (colours banded top->bottom), font (FONT for the big display face)
 function drawText(ctx, s, x, y, col, o = {}) {
-  const sx = o.sx || 1, sy = o.sy || sx, tr = o.track ?? 1;
-  if (o.align === 'center') x = Math.round(x - textWidth(s, sx, tr) / 2);
-  if (o.align === 'right') x = Math.round(x - textWidth(s, sx, tr));
+  const sx = o.sx || 1, sy = o.sy || sx, tr = o.track ?? 1, font = o.font || FONT_SM;
+  if (o.align === 'center') x = Math.round(x - textWidth(s, sx, tr, font) / 2);
+  if (o.align === 'right') x = Math.round(x - textWidth(s, sx, tr, font));
   let cx = x;
   for (const ch of s) {
-    const gl = FONT[ch] || FONT[' '];
+    const gl = font[ch] || font[' '], n = gl.rows.length;
     gl.rows.forEach((row, ry) => {
-      ctx.fillStyle = o.bands ? o.bands[Math.min(o.bands.length - 1, Math.floor(ry * o.bands.length / 7))] : col;
+      ctx.fillStyle = o.bands ? o.bands[Math.min(o.bands.length - 1, Math.floor(ry * o.bands.length / n))] : col;
       for (let rx = 0; rx < row.length; rx++) if (row[rx] === '#') ctx.fillRect(cx + rx * sx, y + ry * sy, sx, sy);
     });
     cx += (gl.w + tr) * sx;
@@ -582,11 +692,11 @@ function makeBackground(key) {
     else if (skyCol(y - 1) !== col && (x + y) % 2 === 1) col = skyCol(y - 1);
     px(x, y, col);
   }
-  if (key === 'day') disc(186, 31, 5, d => (d <= 12 ? P.paper : '#fff0a8'));
+  if (key === 'day') disc(196, 31, 5, d => (d <= 12 ? P.paper : '#fff0a8'));
   if (key === 'night') {
     for (let i = 0; i < 46; i++) px(Math.floor(R() * W), HUD_H + 1 + Math.floor(R() * 24), R() < 0.5 ? '#3a4a7a' : '#6070a0');
-    disc(178, 31, 9, (d, x, y) => (d > 64 ? ((x + y) % 2 === 0 ? '#22325f' : null) : null));      // halo
-    disc(178, 31, 6, (d, x, y) => ((x === -2 && y === -1) || (x === 1 && y === 2) || (x === 2 && y === -2) || (x === -1 && y === 2) ? '#d2cfb4' : d > 25 ? '#e6e3c8' : '#f6f4e0'));
+    disc(188, 31, 9, (d, x, y) => (d > 64 ? ((x + y) % 2 === 0 ? '#22325f' : null) : null));      // halo
+    disc(188, 31, 6, (d, x, y) => ((x === -2 && y === -1) || (x === 1 && y === 2) || (x === 2 && y === -2) || (x === -1 && y === 2) ? '#d2cfb4' : d > 25 ? '#e6e3c8' : '#f6f4e0'));
   }
   if (key === 'storm') {
     const blob = (cx, cy, w, h, col, under) => {
@@ -597,7 +707,7 @@ function makeBackground(key) {
     for (let i = 0; i < 9; i++) blob(Math.floor(R() * W), HUD_H + 3 + Math.floor(R() * 9), 14 + Math.floor(R() * 14), 4 + Math.floor(R() * 3), '#1d242e', '#3f4a59');
   }
   if (key === 'dusk') {
-    disc(150, 47, 12, d => (d <= 49 ? '#fff4c8' : d <= 100 ? '#ffd57a' : '#ffaf52'));
+    disc(160, 47, 12, d => (d <= 49 ? '#fff4c8' : d <= 100 ? '#ffd57a' : '#ffaf52'));
     [[24, 20, 90, '#a8384c'], [29, 96, 210, '#c4453f'], [33, 10, 70, '#e2683e'], [37, 120, 186, '#f39a48']].forEach(([y, a, b, c]) => {
       g.fillStyle = c; g.fillRect(a, y, b - a, 1); g.fillRect(a + 6, y + 1, b - a - 14, 1);
     });
@@ -667,7 +777,7 @@ function makeBackground(key) {
     return lerp(lerp(N[iy][ix], N[iy][ix + 1], fx), lerp(N[iy + 1][ix], N[iy + 1][ix + 1], fx), fy);
   };
   const B4 = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
-  for (let y = PASTURE_Y; y < PASTURE_END; y++) for (let xx = 0; xx < W; xx++) {
+  for (let y = PASTURE_Y; y < BAR_Y; y++) for (let xx = 0; xx < W; xx++) {
     let L = 2.15 + (noise(xx, y * 1.6) - 0.5) * 2.4;
     if (y < 76) L -= (76 - y) / 22 * T.horizon;
     const pd = Math.abs(y - 264); if (pd < 8) L -= (8 - pd) / 8 * T.track;
@@ -728,7 +838,6 @@ function makeBackground(key) {
       g.fillStyle = '#c4473a'; g.fillRect(fx - 1, fy, 3, 1); px(fx, fy - 1, '#c4473a'); px(fx - 1, fy, '#f2e6d0'); px(fx, fy + 1, '#e8dcc4');
     }
   }
-  g.fillStyle = T.edge; g.fillRect(0, PASTURE_END, W, 2);
   g.fillStyle = P.ink; g.fillRect(0, BAR_Y, W, H - BAR_Y); g.fillRect(0, 0, W, HUD_H);
   return { sky: skyC, land: landC };
 }
@@ -739,7 +848,7 @@ function initFX(key) {
   Object.assign(FX, { key, clouds: [], stars: [], flies: [], drops: [], splash: [], scud: [], fog: [], geese: null, nextGeese: rnd(2, 5), bolt: null, flash: 0, nextBolt: rnd(3, 6) });
   if (key === 'day') for (let i = 0; i < 4; i++) FX.clouds.push({ x: rnd(-20, W), y: 23 + Math.floor(rnd(10)), w: 12 + Math.floor(rnd(14)), v: rnd(2, 4) });
   if (key === 'night') {
-    for (let i = 0; i < 26; i++) { const x = Math.floor(rnd(W)); if (Math.abs(x - 178) < 12) continue; FX.stars.push({ x, y: HUD_H + 1 + Math.floor(rnd(18)), ph: rnd(7), f: rnd(1.5, 3.5), big: Math.random() < 0.25 }); }
+    for (let i = 0; i < 26; i++) { const x = Math.floor(rnd(W)); if (Math.abs(x - 188) < 12) continue; FX.stars.push({ x, y: HUD_H + 1 + Math.floor(rnd(18)), ph: rnd(7), f: rnd(1.5, 3.5), big: Math.random() < 0.25 }); }
     for (let i = 0; i < 9; i++) FX.flies.push({ x: rnd(10, W - 10), y: rnd(70, 240), ph: rnd(7), s: rnd(0.4, 0.9) });
   }
   if (key === 'storm') {
@@ -848,11 +957,11 @@ function drawFXFront() {
 // ======================= the levels =======================
 // Values are where each level starts; within a level they ease toward the next.
 const LEVELS = [
-  { intro: 'WOLVES AT THE TREELINE', target: 34, hayEvery: 1.15, hayV: [32, 46], predEvery: 4.4, wolfV: [24, 31], coyV: [34, 42], coyP: 0, pairP: 0, packP: 0, packs: [], maxPreds: 2, weave: 0.25, home: 0, patterns: false, mixed: false },
-  { intro: 'COYOTES ON THE PROWL', target: 38, hayEvery: 1.0, hayV: [38, 56], predEvery: 3.5, wolfV: [30, 40], coyV: [40, 52], coyP: 0.68, pairP: 0.38, packP: 0, packs: [], maxPreds: 3, weave: 0.6, home: 4, patterns: false, mixed: false },
-  { intro: 'THE PACK GATHERS', target: 38, hayEvery: 0.9, hayV: [28, 98], predEvery: 3.1, wolfV: [34, 46], coyV: [46, 60], coyP: 0.66, pairP: 0.3, packP: 0.24, packs: ['v', 'line'], maxPreds: 4, weave: 0.8, home: 8, patterns: false, mixed: false },
-  { intro: 'PACKS IN FORMATION', target: 42, hayEvery: 0.8, hayV: [44, 84], predEvery: 2.9, wolfV: [38, 52], coyV: [50, 66], coyP: 0.66, pairP: 0.26, packP: 0.38, packs: ['v', 'line', 'flank', 'chase'], maxPreds: 4, weave: 1, home: 10, patterns: true, mixed: false },
-  { intro: 'EVERYTHING IS HUNTING', target: 44, hayEvery: 0.72, hayV: [50, 92], predEvery: 2.5, wolfV: [44, 58], coyV: [56, 72], coyP: 0.68, pairP: 0.24, packP: 0.5, packs: ['v', 'line', 'flank', 'chase'], maxPreds: 5, weave: 1, home: 13, patterns: true, mixed: true },
+  { intro: 'WOLVES AT THE TREELINE', target: 20, hayEvery: 1.15, hayV: [32, 46], predEvery: 4.4, wolfV: [24, 31], coyV: [34, 42], coyP: 0, pairP: 0, packP: 0, packs: [], maxPreds: 2, weave: 0.25, home: 0, patterns: false, mixed: false },
+  { intro: 'COYOTES ON THE PROWL', target: 20, hayEvery: 1.0, hayV: [38, 56], predEvery: 3.5, wolfV: [30, 40], coyV: [40, 52], coyP: 0.68, pairP: 0.38, packP: 0, packs: [], maxPreds: 3, weave: 0.6, home: 4, patterns: false, mixed: false },
+  { intro: 'THE PACK GATHERS', target: 20, hayEvery: 0.9, hayV: [28, 98], predEvery: 3.1, wolfV: [34, 46], coyV: [46, 60], coyP: 0.66, pairP: 0.3, packP: 0.24, packs: ['v', 'line'], maxPreds: 4, weave: 0.8, home: 8, patterns: false, mixed: false },
+  { intro: 'PACKS IN FORMATION', target: 20, hayEvery: 0.8, hayV: [44, 84], predEvery: 2.9, wolfV: [38, 52], coyV: [50, 66], coyP: 0.66, pairP: 0.26, packP: 0.38, packs: ['v', 'line', 'flank', 'chase'], maxPreds: 4, weave: 1, home: 10, patterns: true, mixed: false },
+  { intro: 'EVERYTHING IS HUNTING', target: 20, hayEvery: 0.72, hayV: [50, 92], predEvery: 2.5, wolfV: [44, 58], coyV: [56, 72], coyP: 0.68, pairP: 0.24, packP: 0.5, packs: ['v', 'line', 'flank', 'chase'], maxPreds: 5, weave: 1, home: 13, patterns: true, mixed: true },
 ];
 function levelInfo(n) {
   const i = Math.min(n, 5) - 1, round = Math.floor((n - 1) / 5);
@@ -908,11 +1017,12 @@ function sheepSprite(head, walk, bob, hdy, dir, white) {
 function dogSprite(head, walk, tail, bob, run, dir) {
   return cached(`d${head}${walk}${tail}${bob}${run ? 1 : 0}${dir}`, () => { let g = dogFrame({ head, walk, tail, bob, run }); if (dir < 0) g = flipG(g); return toCanvas(g); });
 }
+function grainSprite(f = 0) { return cached('grain' + f, () => toCanvas(grainGrid(f))); }
 function boneSprite(glow) { return cached('bone' + (glow || ''), () => toCanvas(boneGrid(glow))); }
 const HAY_STEPS = 32;
-function haySprite(angle, v) {
+function haySprite(angle, v, gold) {
   const i = ((Math.round(angle / Math.PI * HAY_STEPS) % HAY_STEPS) + HAY_STEPS) % HAY_STEPS;
-  return cached(`h${i}${v}`, () => toCanvas(hayGrid(i * Math.PI / HAY_STEPS, v)));
+  return cached(`h${i}${v}${gold ? 1 : 0}`, () => toCanvas(hayGrid(i * Math.PI / HAY_STEPS, v, gold)));
 }
 function predSprite(kind, f, flip, white) {
   return cached(`${kind}${f}${flip ? 1 : 0}${white ? 1 : 0}`, () => {
@@ -931,7 +1041,7 @@ function textBitmap(s, col, o) {
   if (t) return t;
   if (tmemo.size > 400) tmemo.clear();
   const sx = o.sx || 1, sy = o.sy || sx, tr = o.track ?? 1, pad = 2;
-  const w = textWidth(s, sx, tr), h = 7 * sy;
+  const w = textWidth(s, sx, tr), h = 6 * sy;
   const c = document.createElement('canvas'); c.width = w + pad * 2 + 1; c.height = h + pad * 2 + 1;
   const g = c.getContext('2d');
   const base = { sx, sy, track: tr };
@@ -966,9 +1076,9 @@ function outlineCanvas(c, col) {
 function makeLogo() {
   const c = document.createElement('canvas'); c.width = W; c.height = 64;
   const g = c.getContext('2d');
-  const big = { sx: 4, sy: 6, align: 'center' };
-  for (let i = 3; i >= 1; i--) drawText(g, 'HAYWIRE', 112 + i, 3 + i, i === 1 ? P.red : P.red2, big);
-  drawText(g, 'HAYWIRE', 112, 3, null, { ...big, bands: [P.paper, P.paper, P.paper, P.cream, P.cream, P.fl1, P.fl2] });
+  const big = { sx: 4, sy: 6, align: 'center', font: FONT };
+  for (let i = 3; i >= 1; i--) drawText(g, 'HAYWIRE', CX + i, 3 + i, i === 1 ? P.red : P.red2, big);
+  drawText(g, 'HAYWIRE', CX, 3, null, { ...big, bands: ['#ffffff'] });
   outlineCanvas(c, P.out);
   return c;
 }
@@ -1109,6 +1219,10 @@ const AU = {
     [784, 740, 659, 622, 554, 523, 466, 392].forEach((f, i) => this.tone(f, t + 0.35 + i * 0.1, 0.1, { vol: 0.06, lp: 2600 }));
     this.tone(196, t + 1.15, 0.6, { type: 'triangle', vol: 0.18 });
   },
+  goldEat() {
+    const t = this.t() + 0.06;
+    [1319, 1568, 2093].forEach((f, i) => this.tone(f, t + i * 0.05, 0.09, { type: 'triangle', vol: 0.09 }));
+  },
   woof(t = this.t(), p = 1, vol = 0.16) {
     this.tone(170 * p, t, 0.17, { type: 'sawtooth', vol, path: [[235 * p, 0.03], [118 * p, 0.17]], bp: [[620, 2, 1.7], [1450, 3, 0.8]], attack: 0.008, hold: 0.3 });
     this.noise(t, 0.08, { f: 950, q: 0.8, vol: vol * 0.7 });
@@ -1148,10 +1262,10 @@ const S = {
   level: 1, L: null, Lnext: null, levelHay: 0, levelT: 0, theme: 'day', reveal: 0, elapsed: 0, eaten: 0, missed: 0, streak: 0,
   nextHay: 0, nextPred: 0, shake: 0,
   hay: [], preds: [], eyes: [], parts: [], pops: [], tufts: [], clouds: [],
-  bones: [], bonesOwed: 0, boneDelay: 8, guard: null, routed: 0, flash: 0, gBanner: 0,
+  bones: [], bonesOwed: 0, boneDelay: 8, goldAt: [], guard: null, routed: 0, flash: 0, gBanner: 0,
   killer: null, over: null, touch: !!(window.matchMedia && matchMedia('(pointer: coarse)').matches),
 };
-const sheep = { x: 112, vx: 0, dir: 1, walkD: 0, eatT: 0, blinkT: 2, blinkOn: 0, idleT: 0, alive: true, ai: 0, aiMode: 'graze', aiTarget: 112, nib: 0 };
+const sheep = { x: CX, vx: 0, dir: 1, walkD: 0, eatT: 0, blinkT: 2, blinkOn: 0, idleT: 0, alive: true, ai: 0, aiMode: 'graze', aiTarget: CX, nib: 0 };
 const keys = { left: false, right: false };
 const touchDir = new Map();
 
@@ -1172,6 +1286,9 @@ function cloudShape(cw, ch) {
 function startLevel(n) {
   S.level = n; S.L = levelInfo(n); S.Lnext = levelInfo(n + 1);
   S.levelHay = 0; S.levelT = 0;
+  // two or three golden flakes per level, spread across it (worth double)
+  const ng = Math.random() < 0.5 ? 2 : 3, seg = 15 / ng;
+  S.goldAt = Array.from({ length: ng }, (_, i) => 3 + seg * i + rnd(0.5, seg - 0.5));
   S.bonesOwed = 1; S.boneDelay = n >= 3 ? rnd(6, 13) : rnd(8, 18);   // one guardian bone every level
   S.nextHay = 0.3; S.nextPred = n === 1 ? 3.2 : 2.2;
   S.theme = S.L.theme; initFX(S.theme); AU.setTheme(S.theme);
@@ -1180,7 +1297,7 @@ function newGame() {
   Object.assign(S, { score: 0, newHi: false, elapsed: 0, eaten: 0, missed: 0, streak: 0, reveal: 0,
     hay: [], preds: [], eyes: [], parts: [], pops: [], tufts: [], killer: null, over: null, shake: 0,
     bones: [], guard: null, routed: 0, flash: 0, gBanner: 0 });
-  Object.assign(sheep, { x: 112, vx: 0, dir: 1, walkD: 0, eatT: 0, idleT: 0, alive: true });
+  Object.assign(sheep, { x: CX, vx: 0, dir: 1, walkD: 0, eatT: 0, idleT: 0, alive: true });
   startLevel(1);
   setState('ready');
   AU.start();
@@ -1191,10 +1308,12 @@ function setState(s) { S.state = s; S.st = 0; }
 // ---------------- spawning ----------------
 function spawnHay() {
   const x = rnd(14, W - 14), [v0, v1] = lp('hayV');
+  const gold = S.goldAt.length > 0 && S.levelT >= S.goldAt[0];
+  if (gold) S.goldAt.shift();
   S.hay.push({
     x, x0: x, y: PASTURE_Y - 14, t: 0, vy: rnd(v0, v1),
     swA: rnd(2, 6), swF: rnd(0.9, 1.8), ph: rnd(Math.PI * 2),
-    a0: rnd(Math.PI), rA: rnd(0.25, 0.6), rF: rnd(1.1, 2.1), v: Math.random() < 0.5 ? 0 : 1, landed: 0,
+    a0: rnd(-0.1, 0.1), rA: rnd(0.08, 0.18), rF: rnd(1.1, 2.1), v: Math.random() < 0.5 ? 0 : 1, landed: 0, gold,
   });
 }
 const kindRoll = () => (Math.random() < S.L.coyP ? 'coyote' : 'wolf');
@@ -1303,23 +1422,24 @@ function updateHay(dt) {
       if (h.x > l && h.x < r && h.y > FEET - 26 && h.y < FEET - 6) { eat(h); continue; }
     }
     if (h.y >= FEET - 3) {
-      h.landed = 1.4; h.y = FEET - 3 + Math.floor(rnd(-3, 4)); h.ang = Math.random() < 0.5 ? 0 : Math.PI * 0.06;
+      h.landed = 1.4; h.y = FEET - 3 + Math.floor(rnd(-3, 4)); h.ang = 0;
       if (S.state === 'play') { S.missed++; S.streak = 0; }
-      burst(h.x, h.y, 3, [P.hay1, P.hay2], 18, { up: true, g: 90, life: 0.3 });
+      burst(h.x, h.y, 3, h.gold ? [P.gold1, P.gold2] : [P.hay1, P.hay2], 18, { up: true, g: 90, life: 0.3 });
     }
   }
   S.hay = S.hay.filter(h => !h.gone && (!h.landed || h.landed > 0));
 }
 function eat(h) {
   h.gone = true;
-  S.score += 10; S.eaten++; S.levelHay++;
+  const pts = h.gold ? 20 : 10;
+  S.score += pts; S.eaten++; S.levelHay++;
   sheep.eatT = 0.42; sheep.idleT = 0;
-  AU.eat(S.streak);
+  AU.eat(S.streak); if (h.gold) AU.goldEat();
   S.streak++;
   const mx = sheep.x + sheep.dir * 12;
-  burst(mx, FEET - 15, 7, [P.hay0, P.hay1, P.hay2], 55, { up: true, g: 220, life: 0.35 });
+  burst(mx, FEET - 15, h.gold ? 12 : 7, h.gold ? [P.gold0, P.gold1, P.paper] : [P.hay0, P.hay1, P.hay2], 55, { up: true, g: 220, life: 0.35 });
   S.parts.push({ spark: 1, x: Math.round(mx), y: FEET - 18, life: 0.2, max: 0.2 });
-  S.pops.push({ x: Math.round(mx), y: FEET - 30, t: 0, s: '+10' });
+  S.pops.push({ x: Math.round(mx), y: FEET - 30, t: 0, s: '+' + pts, c: h.gold ? P.gold1 : P.gold0 });
   if (!S.newHi && S.hi > 0 && S.score > S.hi) { S.newHi = true; AU.fanfare(); }
 }
 
@@ -1713,14 +1833,18 @@ function render() {
     }
   }
   // wool tufts and hay lying in the grass
-  for (const h of S.hay) if (h.landed && (h.landed > 0.45 || blink(0.08))) { const s = haySprite(h.ang, h.v); ctx.drawImage(s, Math.round(h.x - s.width / 2), Math.round(h.y - s.height / 2)); }
+  for (const h of S.hay) if (h.landed && (h.landed > 0.45 || blink(0.08))) { const s = h.gold ? grainSprite(0) : haySprite(h.ang, h.v); ctx.drawImage(s, Math.round(h.x - s.width / 2), Math.round(h.y - s.height / 2)); }
 
   const flash = S.state === 'caught' && blink(0.06, S.st);
   drawDog();
   if (sheep.alive && S.state !== 'over') drawSheep(flash);
   const preds = S.preds.slice().sort((a, b) => a.y - b.y);
   for (const p of preds) drawPred(p, flash && p === S.killer);
-  for (const h of S.hay) if (!h.landed) { const s = haySprite(h.ang, h.v); ctx.drawImage(s, Math.round(h.x - s.width / 2), Math.round(h.y - s.height / 2)); }
+  for (const h of S.hay) if (!h.landed) {
+    const s = h.gold ? grainSprite(Math.floor(S.rt * 8 + h.ph) % 4) : haySprite(h.ang, h.v), hx = Math.round(h.x - s.width / 2), hy = Math.round(h.y - s.height / 2);
+    ctx.drawImage(s, hx, hy);
+    if (h.gold) grainGlint(hx, hy, h.ph);
+  }
   // the bone: flashing halo + orbiting sparkles so it never reads as hay
   for (const b of S.bones) {
     if (b.landed && b.landed < 0.5 && !blink(0.06)) continue;
@@ -1773,37 +1897,37 @@ function render() {
   if (S.state === 'title') drawTitle();
   if (S.state === 'ready') {
     if (S.reveal > 0) drawWipe(S.reveal / 0.7, true);
-    txt('LEVEL ' + lvl2(S.level), 112, 126, P.cream, { align: 'center', ol: P.ink });
-    txt(S.L.name, 112, 138, P.gold1, { align: 'center', ol: P.ink });
-    if (S.st > 0.9) txt('READY', 112, 154, P.paper, { align: 'center', ol: P.ink, sx: 2, sy: 2 });
+    txt('LEVEL ' + lvl2(S.level), CX, 126, P.cream, { align: 'center', ol: P.ink });
+    txt(S.L.name, CX, 138, P.gold1, { align: 'center', ol: P.ink });
+    if (S.st > 0.9) txt('READY', CX, 154, P.paper, { align: 'center', ol: P.ink, sx: 2, sy: 2 });
   }
   if (S.state === 'clear') {
     if (S.st < 1.4 || blink(0.1)) {
-      txt('LEVEL ' + lvl2(S.level), 112, 118, P.cream, { align: 'center', ol: P.ink, sx: 2, sy: 2 });
-      txt('CLEAR!', 112, 138, P.gold1, { align: 'center', ol: P.ink, sx: 2, sy: 2 });
+      txt('LEVEL ' + lvl2(S.level), CX, 118, P.cream, { align: 'center', ol: P.ink, sx: 2, sy: 2 });
+      txt('CLEAR!', CX, 138, P.gold1, { align: 'center', ol: P.ink, sx: 2, sy: 2 });
     }
     if (S.st > 1.35) drawWipe((S.st - 1.35) / 0.7, false);
   }
   if (S.state === 'card') drawCard();
   if (S.flash > 0) { ctx.fillStyle = dither(P.paper, 'half'); ctx.fillRect(0, HUD_H, W, BAR_Y - HUD_H); }
   if (S.state === 'play' && S.gBanner > 0 && (S.gBanner < 1.6 || blink(0.08))) {
-    txt('GUARDIAN DOG', 112, 104, P.paper, { align: 'center', ol: P.ribbon2, sx: 2, sy: 2 });
-    if (S.gBanner < 1.9) txt('ON PATROL', 112, 124, P.gold0, { align: 'center', ol: P.g0 });
+    txt('GUARDIAN DOG', CX, 104, P.paper, { align: 'center', ol: P.ribbon2, sx: 2, sy: 2 });
+    if (S.gBanner < 1.9) txt('ON PATROL', CX, 124, P.gold0, { align: 'center', ol: P.g0 });
   }
   if (S.state === 'play' && S.level === 1 && S.elapsed < 7 && S.elapsed > 0.2) {
     const msg = S.touch ? 'HOLD LEFT OR RIGHT TO MOVE' : '< >  OR  A D  TO MOVE';
-    if (S.elapsed < 6 || blink(0.1)) txt(msg, 112, 236, P.g6, { align: 'center', ol: P.g0 });
+    if (S.elapsed < 6 || blink(0.1)) txt(msg, CX, 236, P.g6, { align: 'center', ol: P.g0 });
   }
   if (S.state === 'over') drawOver();
   if (S.paused) {
     ctx.fillStyle = dither('#0b1410', 'half'); ctx.fillRect(0, HUD_H, W, BAR_Y - HUD_H);
-    txt('PAUSED', 112, 108, P.cream, { align: 'center', sx: 2, sy: 2, ol: P.ink });
+    txt('PAUSED', CX, 108, P.cream, { align: 'center', sx: 2, sy: 2, ol: P.ink });
     PAUSE_MENU.forEach(([label, y], i) => {
       const on = S.pauseSel === i;
-      txt(label, 112, y, on ? P.gold1 : P.dim, { align: 'center', ol: P.ink });
-      if (on && blink(0.3)) { const w = textWidth(label); txt('>', 112 - Math.round(w / 2) - 12, y, P.gold1, { ol: P.ink }); }
+      txt(label, CX, y, on ? P.gold1 : P.dim, { align: 'center', ol: P.ink });
+      if (on && blink(0.3)) { const w = textWidth(label); txt('>', CX - Math.round(w / 2) - 12, y, P.gold1, { ol: P.ink }); }
     });
-    txt(S.touch ? 'TAP TO CHOOSE' : 'UP / DOWN  ·  SPACE', 112, 176, P.dim, { align: 'center', ol: P.ink });
+    txt(S.touch ? 'TAP TO CHOOSE' : 'UP / DOWN  ·  SPACE', CX, 176, P.dim, { align: 'center', ol: P.ink });
   }
   drawHUD();
 }
@@ -1822,7 +1946,7 @@ function drawWipe(prog, reveal) { // bands of night close over (or lift from) th
 function drawCard() {
   ctx.fillStyle = P.ink; ctx.fillRect(0, HUD_H, W, BAR_Y - HUD_H);
   const nx = levelInfo(S.level + 1), B = bgFor(nx.theme), t = S.st;
-  txt('LEVEL ' + lvl2(S.level + 1), 112, 64, P.cream, { align: 'center', sx: 2, sy: 3 });
+  txt('LEVEL ' + lvl2(S.level + 1), CX, 64, P.cream, { align: 'center', sx: 2, sy: 3 });
   // a window onto the next world, opening from the centre
   const wy = 104, wh = 40, ww = Math.round(W * clamp((t - 0.25) / 0.45, 0, 1));
   if (ww > 0) {
@@ -1833,32 +1957,39 @@ function drawCard() {
   }
   if (t > 0.75) {
     const n = Math.min(nx.name.length, Math.floor((t - 0.75) / 0.05) + 1);
-    txt(nx.name.slice(0, n), 112, wy + wh + 14, P.gold1, { align: 'center', sx: 2, sy: 2 });
+    txt(nx.name.slice(0, n), CX, wy + wh + 14, P.gold1, { align: 'center', sx: 2, sy: 2 });
   }
-  if (t > 1.6 && (t < 2.5 || blink(0.1))) txt(nx.intro, 112, wy + wh + 40, P.red, { align: 'center' });
+  if (t > 1.6 && (t < 2.5 || blink(0.1))) txt(nx.intro, CX, wy + wh + 40, P.red, { align: 'center' });
+}
+const GLINTS = [0, 4, 8, 12].map(i => [GRAIN[i].x + 2, GRAIN[i].y + 2]);
+function grainGlint(x, y, ph) { // a star-glint hopping across the heap of grain
+  if (Math.floor(S.rt * 10 + ph * 5) % 3 === 0) return;
+  const [gx, gy] = GLINTS[Math.floor(S.rt * 3 + ph) % 4];
+  ctx.fillStyle = P.paper; ctx.fillRect(x + gx - 1, y + gy, 3, 1); ctx.fillRect(x + gx, y + gy - 1, 1, 3);
 }
 function drawTitle() {
   const t = S.st;
   const lift = Math.max(0, Math.round((0.5 - t) * 60));
-  ctx.drawImage(LOGO, 0, 62 - lift);
-  // the cast
-  const y0 = 140;
-  txt('-  THE CAST  -', 112, y0, P.cream, { align: 'center', ol: P.g0 });
-  const cols = [[30, 'HAY', '10 PTS', P.gold1], [86, 'COYOTE', 'AVOID', P.red], [142, 'WOLF', 'AVOID', P.red], [196, 'BONE', 'GUARD', P.paper]];
-  const hs = haySprite(Math.sin(S.rt * 2) * 0.5 + 0.3, 0);
-  ctx.drawImage(hs, 30 - Math.round(hs.width / 2), 170 - Math.round(hs.height / 2));
+  ctx.drawImage(LOGO, 0, 76 - lift);
+  // the cast, in one row: hay, grain, coyote, wolf, guard dog
+  const cy = -14, tilt = Math.sin(S.rt * 2) * 0.18;
+  const hs = haySprite(tilt, 0, false);
+  ctx.drawImage(hs, 31 - Math.round(hs.width / 2), 170 + cy - Math.round(hs.height / 2));
+  const gs = grainSprite(Math.floor(S.rt * 8) % 4), gx = 77 - Math.round(gs.width / 2), gy = 170 + cy - Math.round(gs.height / 2);
+  ctx.drawImage(gs, gx, gy);
+  grainGlint(gx, gy, 0);
   const cf = predSprite('coyote', Math.floor(S.rt / 0.16) % 2, false, false);
-  ctx.drawImage(cf, 86 - Math.round(cf.width / 2), 156);
+  ctx.drawImage(cf, 123 - Math.round(cf.width / 2), 156 + cy);
   const wf = predSprite('wolf', Math.floor(S.rt / 0.22) % 2, false, false);
-  ctx.drawImage(wf, 142 - Math.round(wf.width / 2), 157);
+  ctx.drawImage(wf, 168 - Math.round(wf.width / 2), 157 + cy);
   const bs = boneSprite(blink(0.1) ? P.gold1 : P.paper);
-  ctx.drawImage(bs, 196 - Math.round(bs.width / 2), 168 + Math.round(Math.sin(S.rt * 6)));
-  cols.forEach(([x, name, val, col]) => {
-    txt(name, x, 188, P.cream, { align: 'center', ol: P.g0 });
-    txt(val, x, 198, col, { align: 'center', ol: P.g0 });
+  ctx.drawImage(bs, 213 - Math.round(bs.width / 2), 168 + cy + Math.round(Math.sin(S.rt * 6)));
+  [[31, 'HAY', '10 PTS', P.hay1], [77, 'GRAIN', '20 PTS', P.gold1], [123, 'COYOTE', 'AVOID', P.red], [168, 'WOLF', 'AVOID', P.red], [213, 'GUARD', 'DOG', P.paper]].forEach(([x, name, val, col]) => {
+    txt(name, x, 188 + cy, P.cream, { align: 'center', ol: P.g0 });
+    txt(val, x, 197 + cy, col, { align: 'center', ol: P.g0 });
   });
-  if (blink(0.45)) txt(S.touch ? 'TAP TO START' : 'PUSH SPACE TO START', 112, 218, P.gold1, { align: 'center', ol: P.g0 });
-  txt(S.touch ? 'HOLD LEFT OR RIGHT TO MOVE' : '< >  OR  A D  TO MOVE', 112, 231, P.g6, { align: 'center', ol: P.g0 });
+  if (blink(0.45)) txt(S.touch ? 'TAP TO START' : 'PUSH SPACE TO START', CX, 208, P.gold1, { align: 'center', ol: P.g0 });
+  txt(S.touch ? 'HOLD LEFT OR RIGHT TO MOVE' : '< >  OR  A D  TO MOVE', CX, 221, P.g6, { align: 'center', ol: P.g0 });
 }
 
 function drawOver() {
@@ -1877,7 +2008,7 @@ function drawOver() {
   if (t < 1.6) return;
   const word = 'GAME OVER';
   const n = Math.min(word.length, Math.floor((t - 1.6) / 0.06) + 1);
-  txt(word.slice(0, n).padEnd(word.length, ' '), 112, 70, P.red, { align: 'center', sx: 2, sy: 2, ol: P.ink });
+  txt(word.slice(0, n).padEnd(word.length, ' '), CX, 70, P.red, { align: 'center', sx: 2, sy: 2, ol: P.ink });
   const o = S.over; if (!o) return;
   const rows = [
     ['HAY EATEN', String(S.eaten).padStart(3, '0'), P.cream],
@@ -1888,27 +2019,27 @@ function drawOver() {
     ['SCORE', pad2(S.score), P.gold1],
     ['BEST', pad2(S.hi), P.gold1],
   ];
-  if (t > 2.0) txt('-  RESULTS  -', 112, 96, P.dim, { align: 'center', ol: P.ink });
+  if (t > 2.0) txt('-  RESULTS  -', CX, 96, P.dim, { align: 'center', ol: P.ink });
   rows.forEach(([a, b, col], i) => {
     if (i >= o.shown) return;
     const y = 112 + i * 12 + (i >= 5 ? 8 : 0);
-    txt(a, 44, y, i >= 5 ? col : P.cream, { ol: P.ink });
-    txt(b, 180, y, col, { align: 'right', ol: P.ink });
+    txt(a, 54, y, i >= 5 ? col : P.cream, { ol: P.ink });
+    txt(b, 190, y, col, { align: 'right', ol: P.ink });
   });
-  if (o.shown >= 5) { ctx.fillStyle = P.dim; for (let x = 44; x < 180; x += 3) ctx.fillRect(x, 175, 1, 1); }
-  if (o.shown >= 7 && o.newHi && blink(0.2)) txt('NEW HIGH SCORE!', 112, 214, P.gold0, { align: 'center', ol: P.ink });
-  if (t > 4.2 && blink(0.45)) txt(S.touch ? 'TAP TO GRAZE AGAIN' : 'PUSH SPACE TO GRAZE AGAIN', 112, 230, P.cream, { align: 'center', ol: P.ink });
-  if (t > 4.2) txt(S.touch ? 'TAP HERE FOR TITLE' : 'ESC FOR TITLE', 112, 244, P.dim, { align: 'center', ol: P.ink });
+  if (o.shown >= 5) { ctx.fillStyle = P.dim; for (let x = 54; x < 190; x += 3) ctx.fillRect(x, 175, 1, 1); }
+  if (o.shown >= 7 && o.newHi && blink(0.2)) txt('NEW HIGH SCORE!', CX, 214, P.gold0, { align: 'center', ol: P.ink });
+  if (t > 4.2 && blink(0.45)) txt(S.touch ? 'TAP TO GRAZE AGAIN' : 'PUSH SPACE TO GRAZE AGAIN', CX, 230, P.cream, { align: 'center', ol: P.ink });
+  if (t > 4.2) txt(S.touch ? 'TAP HERE FOR TITLE' : 'ESC FOR TITLE', CX, 244, P.dim, { align: 'center', ol: P.ink });
 }
 
 function drawHUD() {
   ctx.fillStyle = P.ink; ctx.fillRect(0, 0, W, HUD_H);
   if (!(S.state === 'play' && !blink(0.5))) txt('1UP', 14, 3, P.red);
   txt(pad2(S.score), 49, 12, P.cream, { align: 'right' });
-  txt('HIGH SCORE', 112, 3, P.red, { align: 'center' });
-  txt(pad2(Math.max(S.hi, S.score)), 112, 12, P.cream, { align: 'center' });
-  txt('LEVEL', 210, 3, P.red, { align: 'right' });
-  txt(lvl2(S.level), 210, 12, P.cream, { align: 'right' });
+  txt('HIGH SCORE', CX, 3, P.red, { align: 'center' });
+  txt(pad2(Math.max(S.hi, S.score)), CX, 12, P.cream, { align: 'center' });
+  txt('LEVEL', W - 14, 3, P.red, { align: 'right' });
+  txt(lvl2(S.level), W - 14, 12, P.cream, { align: 'right' });
   if (['ready', 'play', 'clear'].includes(S.state) && S.L) { // progress toward the level's hay quota
     ctx.fillStyle = P.ink2; ctx.fillRect(0, HUD_H - 2, W, 2);
     ctx.fillStyle = P.hay1; ctx.fillRect(0, HUD_H - 2, Math.round(W * Math.min(1, S.levelHay / S.L.target)), 2);
@@ -1921,7 +2052,7 @@ function drawHUD() {
     ctx.fillStyle = S.paused ? P.gold1 : P.cream; ctx.fillRect(28, BAR_Y + 3, 2, 7); ctx.fillRect(32, BAR_Y + 3, 2, 7);
     txt('P', 37, BAR_Y + 3, P.dim);
   }
-  if (S.state === 'title') txt('© 2027 WINTER SAGE FARM', 122, BAR_Y + 3, P.dim, { align: 'center' });
+  if (S.state === 'title') txt('© 2027 WINTER SAGE FARM', CX + 10, BAR_Y + 3, P.dim, { align: 'center' });
   else {
     const n = Math.min(S.level, 7);
     for (let i = 0; i < n; i++) drawIcon(ICONS.ribbon, W - 11 - i * 9, BAR_Y + 2, { b: P.ribbon, y: P.gold1, d: P.ribbon2 });
@@ -1953,7 +2084,7 @@ function quitToTitle() { // back to the attract screen; a beaten high score stil
   if (S.score > S.hi) { S.hi = S.score; store.set('sheep-invaders-hi', S.hi); }
   S.paused = false; S.pauseSel = 0;
   Object.assign(S, { hay: [], preds: [], eyes: [], parts: [], pops: [], bones: [], guard: null, flash: 0, gBanner: 0, reveal: 0, shake: 0 });
-  Object.assign(sheep, { x: 112, vx: 0, dir: 1, eatT: 0, idleT: 0, alive: true, ai: 0 });
+  Object.assign(sheep, { x: CX, vx: 0, dir: 1, eatT: 0, idleT: 0, alive: true, ai: 0 });
   S.level = 1; S.L = levelInfo(1); S.Lnext = levelInfo(2); S.levelHay = 0;
   S.theme = 'day'; initFX('day'); AU.setTheme('day'); AU.setAmbient(0.03);
   setState('title');
